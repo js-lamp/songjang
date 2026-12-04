@@ -1503,6 +1503,11 @@ function prefixMatch(a,b,n){
    송장 이미지 열: 1지점명(생략) 2송장번호 3전화 4받는분 5대리점명 6택배비 */
 const WAYBILL=/(\d{3,4}[-‐–\.\s]+\d{2,3}[-‐–\.\s]+\d{4,6})/;
 let lastSkipped=[]; // 누락 줄 진단용
+let lastFreightSkipped=0;
+function showFreightNote(){
+  const d=document.querySelector('#resultCard .desc'); if(!d||!lastFreightSkipped)return;
+  d.insertAdjacentHTML('beforeend',`<div style="margin-top:4px;font-size:11.5px;color:var(--sub)">🚚 화물 ${lastFreightSkipped}건은 제외했습니다 (받는분 샤인만 표시)</div>`);
+}
 /* === 택배비 기본 금액·OCR 보정 === 
    사장님 운영 기준:
    - 3,850원: 화물비 대납
@@ -1550,8 +1555,9 @@ function parseLine(line){
   let rest=line.slice(m.index+m[0].length);
   // 행 종류: 위쪽 화물 행은 송장번호 바로 뒤에 '우리조명' 또는 '품질' 구분열이 있음 (받는분 없이 대리점명만)
   //   지점 | 송장번호 | 우리조명·품질 | 연락처 | 대리점명 | 운임
-  const kindM=rest.match(/^\s*(우\s*리\s*조\s*[명멍몀]|품\s*질)/);
-  const kind=!kindM?'parcel':(/품/.test(kindM[1])?'quality':'freight');
+  // 화물 행: 송장번호 바로 뒤 3열에 화물 발송처(우리조명·품질·내추럴 등 한글)가 있음. 택배 행은 바로 전화번호
+  const kindM=rest.match(/^\s*([가-힣][가-힣\s]*[가-힣])(?=\s)/);
+  const kind=kindM?'freight':'parcel';
   if(kindM)rest=rest.slice(kindM[0].length);
   // 줄 끝 잡음 제거 (OCR이 "7700." 같이 출력 / 중점·따옴표 등)
   rest=rest.replace(/[\.,;:、。「」'"`\s]+$/,'');
@@ -1662,8 +1668,11 @@ function ingest(parsed){
   // 해당 날짜에 이미 저장된 데이터로 rows를 동기화 (사진을 여러 번 나눠 올려도 누적되게)
   const existingDay=history.find(h=>h.date===rowsDate);
   rows=existingDay?existingDay.rows:[];
+  let frSkipped=0;
   parsed.forEach(p=>{
     if(!p.waybill){lastSkipped.push({line:p.mid||'',reason:'송장번호 없음'});return;}
+    // 화물 행(3열에 발송처)은 받는분이 정확히 '샤인'인 건만 표시 — 나머지 화물은 목록·누락표시 모두 생략
+    if((p.kind==='freight'||p.kind==='quality')&&normName(p.mid)!=='샤인'){frSkipped++;return;}
     const hasFee=p.fee!=null&&p.fee>0;
     if(!includeZero&&!hasFee){lastSkipped.push({line:p.mid+' / 송장 '+p.waybill,reason:'택배비 0원·미표기'});return;}
     const isFreight=p.kind==='freight'||p.kind==='quality';
@@ -1683,6 +1692,7 @@ function ingest(parsed){
     rows.push({store,ocr:p.mid,waybill:p.waybill,fee:p.fee,phone:p.phone||'',recipient,sp,score:dealer?1:0,status,kind:isFreight?'freight':'parcel',feeWarn:isFreight?false:!isReasonableFee(p.fee)});   // 화물 운임은 기준 금액 검사 제외
   });
   saveHistory();renderResult(lastSkipped.length);
+  lastFreightSkipped=frSkipped; showFreightNote();
 }
 
 /* 중복 송장 정리 — 송장번호+대리점+받는분+택배비 4개 모두 같을 때만 제거 */
