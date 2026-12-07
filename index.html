@@ -1418,8 +1418,23 @@ function saveHistory(){
   if(typeof autoPush==='function')autoPush();  // 클라우드 URL 설정돼 있으면 자동 업로드(2초 디바운스)
 }
 const saveRows=saveHistory; // 결과표 편집 시 호출되는 별칭
+function cleanFreightRows(){
+  let changed=0;
+  history.forEach(h=>{
+    const before=(h.rows||[]).length;
+    h.rows=(h.rows||[]).filter(r=>{
+      if(r.kind==='freight')return true;
+      if(!SENDER_RE.test(r.ocr||''))return true;           // 원문에 발송처 단어 없으면 택배
+      if(isShineFreight(String(r.ocr).replace(SENDER_RE_G,'$1 '))){r.kind='freight';return true;}
+      return false;                                          // 샤인 아닌 화물 → 제외
+    });
+    changed+=before-h.rows.length;
+  });
+  return changed;
+}
 function loadHistory(){
   history=load('jslamp_inv_hist',[]);
+  if(cleanFreightRows()){localStorage.setItem('jslamp_inv_hist',JSON.stringify(history));if(typeof autoPush==='function')autoPush();}
   // 이전 단일 저장소 마이그레이션
   if(!history.length){const old=load(KEY.rows,null);if(old&&old.rows){history=[{date:todayStr(),rows:old.rows}];}}
   if(history.length){rowsDate=history[0].date;rows=history[0].rows||[];}
@@ -1504,6 +1519,11 @@ function prefixMatch(a,b,n){
 const WAYBILL=/(\d{3,4}[-‐–\.\s]+\d{2,3}[-‐–\.\s]+\d{4,6})/;
 let lastSkipped=[]; // 누락 줄 진단용
 let lastFreightSkipped=0;
+// 화물 발송처(3열) 이름 — 줄 안에 이 단어가 따로 있으면 화물로 본다 (OCR 오타 포함)
+const SENDER_RE=/(^|[^가-힣])(우\s*리\s*조\s*[명멍몀]|품\s*질|내\s*추\s*[럴렬])(?=[^가-힣]|$)/;
+const SENDER_RE_G=/(^|[^가-힣])(우\s*리\s*조\s*[명멍몀]|품\s*질|내\s*추\s*[럴렬])(?=[^가-힣]|$)/g;
+// 화물 행 중 남길 것: 받는분이 정확히 '샤인'
+function isShineFreight(text){return String(text||'').split(/[\s\/|,()]+/).some(t=>normName(t)==='샤인');}
 function showFreightNote(){
   const d=document.querySelector('#resultCard .desc'); if(!d||!lastFreightSkipped)return;
   d.insertAdjacentHTML('beforeend',`<div style="margin-top:4px;font-size:11.5px;color:var(--sub)">🚚 화물 ${lastFreightSkipped}건은 제외했습니다 (받는분 샤인만 표시)</div>`);
@@ -1556,9 +1576,11 @@ function parseLine(line){
   // 행 종류: 위쪽 화물 행은 송장번호 바로 뒤에 '우리조명' 또는 '품질' 구분열이 있음 (받는분 없이 대리점명만)
   //   지점 | 송장번호 | 우리조명·품질 | 연락처 | 대리점명 | 운임
   // 화물 행: 송장번호 바로 뒤 3열에 화물 발송처(우리조명·품질·내추럴 등 한글)가 있음. 택배 행은 바로 전화번호
-  const kindM=rest.match(/^\s*([가-힣][가-힣\s]*[가-힣])(?=\s)/);
-  const kind=kindM?'freight':'parcel';
+  rest=rest.replace(/^[\s|│¦\[\](){}_:;,.'"`~\-—=]+/,'');   // 표 테두리 등 앞쪽 잡음
+  const kindM=rest.match(/^([가-힣][가-힣\s]*[가-힣])(?=[\s|│¦\[\]_:;,.\-]|\d|$)/);
+  let kind=kindM?'freight':'parcel';
   if(kindM)rest=rest.slice(kindM[0].length);
+  else if(SENDER_RE.test(rest)){kind='freight';rest=rest.replace(SENDER_RE_G,'$1 ');}   // 발송처 단어가 다른 위치에 읽힌 경우
   // 줄 끝 잡음 제거 (OCR이 "7700." 같이 출력 / 중점·따옴표 등)
   rest=rest.replace(/[\.,;:、。「」'"`\s]+$/,'');
   // OCR 보정: 소수점 자리(.00, .5 등) 제거 → 한국식 천단위 . → , 변환
@@ -1575,7 +1597,6 @@ function parseLine(line){
   // 전화번호 + 짧은 국번 제거
   rest=rest.replace(/0\d{1,4}[-\s.]?\d{3,4}[-\s.]?\d{3,4}/g,' ');
   rest=rest.replace(/\d{4,5}[-\s.]\d{3,4}/g,' ');
-  rest=rest.replace(/품\s*질/g,' ');
   // 특수문자 제거 (중점·언더스코어·기타 OCR 잡음)
   rest=rest.replace(/[|│:·∙・、。★☆※_~^]/g,' ');
   const mid=rest.trim();
@@ -1672,7 +1693,7 @@ function ingest(parsed){
   parsed.forEach(p=>{
     if(!p.waybill){lastSkipped.push({line:p.mid||'',reason:'송장번호 없음'});return;}
     // 화물 행(3열에 발송처)은 받는분이 정확히 '샤인'인 건만 표시 — 나머지 화물은 목록·누락표시 모두 생략
-    if((p.kind==='freight'||p.kind==='quality')&&normName(p.mid)!=='샤인'){frSkipped++;return;}
+    if((p.kind==='freight'||p.kind==='quality')&&!isShineFreight(p.mid)){frSkipped++;return;}
     const hasFee=p.fee!=null&&p.fee>0;
     if(!includeZero&&!hasFee){lastSkipped.push({line:p.mid+' / 송장 '+p.waybill,reason:'택배비 0원·미표기'});return;}
     const isFreight=p.kind==='freight'||p.kind==='quality';
@@ -2404,7 +2425,8 @@ async function pullFromCloud(silent){
     if(!res.ok)throw new Error(`HTTP ${res.status} - URL과 보안 규칙을 확인하세요`);
     const data=await res.json();
     if(!data||!data.history){updateFbStatus('⚪ 클라우드에 데이터 없음');if(!silent)alert('클라우드에 데이터가 없어요.\n먼저 다른 기기에서 "📤 올리기"를 진행하세요.');return false;}
-    history=data.history; localStorage.setItem('jslamp_inv_hist',JSON.stringify(history));
+    history=data.history; const cleaned=cleanFreightRows(); localStorage.setItem('jslamp_inv_hist',JSON.stringify(history));
+    if(cleaned&&typeof autoPush==='function')autoPush();
     if(data.template){template=data.template;localStorage.setItem(KEY.tmpl,template);const tb=document.getElementById('tmplBox');if(tb)tb.value=template;}
     loadHistory(); renderHome();
     const total=allRows().filter(r=>r.waybill).length;
