@@ -237,6 +237,13 @@
     <div id="lkStatus" style="font-size:11.5px;color:var(--sub);text-align:center;margin-top:10px"></div>
   </div>
   <div id="lkResult"></div>
+  <div class="card" style="margin-top:14px">
+    <h2>👤 받는분으로 찾기</h2>
+    <p class="desc">위에서 조회했는데 송장이 안 보이면, 다른 대리점으로 잘못 분류됐을 수 있습니다. <b>받는분 이름</b>(상호·성함)을 입력해 찾아보세요.</p>
+    <input id="rcName" placeholder="예: 대림전기 / 홍길동" style="margin-bottom:12px" onkeydown="if(event.key==='Enter')doRecipientLookup()">
+    <button class="btn btn-ghost" onclick="doRecipientLookup()">받는분으로 검색</button>
+  </div>
+  <div id="rcResult"></div>
   <!-- 대신택배 고객번호 조회 (게이트를 건너뛴 접속자용) -->
   <div class="ds-guest" style="margin-top:22px;padding:16px 14px;border-top:1px solid #ddd4c2;text-align:center;color:#5a4a2a">
     <div style="font-size:14px;font-weight:700;color:#3d2f15;margin-bottom:6px">📦 대신택배 배송 조회</div>
@@ -2270,6 +2277,23 @@ function renderLookupResult(){
     }
   }
   else shown.forEach(r=>{html+=`<div class="lk-item"><div><span class="wb">${esc(r.waybill)}</span>${r.kind==='freight'?'<span style="font-size:12px;color:var(--sub);margin-left:8px">🚚 화물</span>':(r.recipient?'<span style="font-size:12px;color:var(--sub);margin-left:8px">'+esc(r.recipient)+'</span>':'')}</div><div style="text-align:right"><span class="fee">${fmtFee(r.fee)}</span><div style="font-size:10px;color:var(--sub)">${fmtDate(r._date||'')}</div></div></div>`;});
+  out.innerHTML=html;
+}
+// 받는분 검색 — 대리점 분배가 잘못된 송장 찾기용 (원문·대리점칸·받는분 모두 검색)
+function doRecipientLookup(){
+  const q=document.getElementById('rcName').value.trim();
+  const out=document.getElementById('rcResult');
+  const qn=normName(q);
+  if(qn.length<2){alert('받는분 이름을 2글자 이상 입력해 주세요.');return;}
+  const BLOCKED_SP=['영업1-3','영업1-5','영업1-7'];
+  const all=allRows();
+  const items=all.filter(r=>{
+    if(!r.waybill||BLOCKED_SP.includes(r.sp))return false;
+    return [r.ocr,r.store,r.recipient].some(t=>t&&normName(t).includes(qn));
+  }).sort((x,y)=>String(y._date||'').localeCompare(String(x._date||'')));
+  let html=`<div class="lk-head"><div class="nm">받는분 "${esc(q)}"</div><div class="sub">최근 ${HIST_DAYS}일 · 송장 ${items.length}건</div></div>`;
+  if(!items.length)html+=`<div class="empty"><div class="big">📭</div>"${esc(q)}"(으)로 찾은 송장이 없습니다.<br><span style="font-size:12px;color:var(--sub)">이름 일부만 입력해 보세요 (예: 대림전기조명 → 대림)</span></div>`;
+  else items.forEach(r=>{const who=r.recipient||r.ocr||'';html+=`<div class="lk-item"><div><span class="wb">${esc(r.waybill)}</span>${r.kind==='freight'?'<span style="font-size:12px;color:var(--sub);margin-left:8px">🚚 화물</span>':(who?'<span style="font-size:12px;color:var(--sub);margin-left:8px">'+esc(who)+'</span>':'')}</div><div style="text-align:right"><span class="fee">${fmtFee(r.fee)}</span><div style="font-size:10px;color:var(--sub)">${fmtDate(r._date||'')}</div></div></div>`;});
   out.innerHTML=html;
 }
 function doLookup(){
