@@ -324,6 +324,7 @@
     <div class="summary" id="summary"></div>
     <div style="overflow:auto;max-height:60vh;-webkit-overflow-scrolling:touch;border:1px solid var(--line);border-radius:10px"><table class="tbl" id="resultTbl"></table></div>
     <div id="skipBox" style="display:none"></div>
+    <div id="spShareBox"></div>
     <button class="btn btn-amber btn-sm" style="width:100%;margin-top:10px" onclick="document.getElementById('imgInput').click()">📸 사진 더 추가 (이 날짜에 누적)</button>
     <button class="btn btn-ghost btn-sm" style="width:100%;margin-top:6px" onclick="addRow()">＋ 행 직접 추가</button>
     <button class="btn btn-ghost btn-sm" style="width:100%;margin-top:6px" onclick="reassignSalespersons()">👤 영업사원 일괄 배정 (전체 이력)</button>
@@ -345,6 +346,7 @@
       <button class="btn btn-amber btn-sm" style="flex:2" onclick="shareAllList()">📤 카톡으로 보내기</button>
       <button class="btn btn-ghost btn-sm" style="flex:1" onclick="copyAllList()">📋 복사</button>
     </div>
+    <div id="spShareAll"></div>
     <div id="allSummary" style="font-size:12px;color:var(--sub);text-align:center;margin-bottom:10px"></div>
     <div id="allList" style="max-height:60vh;overflow:auto;-webkit-overflow-scrolling:touch;border:1px solid var(--line);border-radius:10px;background:#fffdf8"></div>
   </div>
@@ -1778,6 +1780,7 @@ function renderAllList(){
   }).join('');
   const list=allListRows();
   allListCache=list;
+  renderSpShare('spShareAll',list,allListDate);
   const feeTot=list.reduce((a,r)=>a+(r.fee||0),0);
   document.getElementById('allSummary').innerHTML=`${fmtDate(allListDate)} · 총 <b>${list.length}건</b> · 택배비 합계 <b>${feeTot.toLocaleString('ko-KR')}원</b>`;
   const box=document.getElementById('allList');
@@ -1864,6 +1867,59 @@ async function shareAllList(){
     catch(e){ if(e.name==='AbortError'){showToast();return;} }
   }
   showToast();
+}
+
+/* ===== 담당자별 카톡 발송 (영업사원에게 담당 대리점 송장 묶어서) ===== */
+let spShareCache={};
+const spSentSet=new Set(JSON.parse(sessionStorage.getItem('jslamp_sp_sent')||'[]'));
+function buildSpText(sp,list,date){
+  const mine=list.filter(r=>r.waybill&&r.sp===sp);
+  const feeTot=mine.reduce((a,r)=>a+(r.fee||0),0);
+  const by={};mine.forEach(r=>{(by[r.store||'(대리점 미확인)']=by[r.store||'(대리점 미확인)']||[]).push(r);});
+  let t=`[장수램프] ${fmtDate(date)} 대신택배 송장 — ${sp}\n(${Object.keys(by).length}곳 · ${mine.length}건 · 택배비 ${feeTot.toLocaleString('ko-KR')}원)`;
+  Object.keys(by).forEach(store=>{
+    t+=`\n\n■ ${store}`;
+    by[store].forEach(r=>{
+      let l=`\n  📦 ${r.waybill}${r.kind==='freight'?' (화물)':''}`;
+      if(r.recipient)l+=` / ${r.recipient}`;
+      if(r.phone)l+=` (${r.phone})`;
+      if(r.fee!=null)l+=` / ${fmtFee(r.fee)}`;
+      t+=l;
+    });
+  });
+  return t;
+}
+function renderSpShare(boxId,list,date){
+  const box=document.getElementById(boxId); if(!box)return;
+  const valid=(list||[]).filter(r=>r.waybill);
+  if(!valid.length){box.innerHTML='';return;}
+  const cnt={};valid.forEach(r=>{if(r.sp)cnt[r.sp]=(cnt[r.sp]||0)+1;});
+  const none=valid.filter(r=>!r.sp).length;
+  spShareCache[boxId]={list:valid,date};
+  const sps=SP_CODES.filter(s=>cnt[s]).concat(Object.keys(cnt).filter(s=>!SP_CODES.includes(s)));
+  let h=`<div style="background:#fffaf0;border:1px solid #efdcb8;border-radius:10px;padding:12px;margin:12px 0">
+    <div style="font-weight:700;font-size:13.5px;color:#3d2f15;margin-bottom:4px">💬 담당자별 카톡 발송</div>
+    <div style="font-size:11.5px;color:var(--sub);margin-bottom:10px">${fmtDate(date)} · 담당자를 누르면 그 담당 송장만 묶어서 복사되고 카톡 공유 창이 열립니다.</div>
+    <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px">`;
+  sps.forEach(s=>{
+    const sent=spSentSet.has(date+'|'+s);
+    h+=`<button class="btn btn-${sent?'ghost':'amber'} btn-sm" style="padding:9px 6px" onclick="shareSp('${boxId}','${esc(s)}')">${sent?'✅ ':'📤 '}${esc(s)} <span style="opacity:.8">${cnt[s]}건</span></button>`;
+  });
+  h+=`</div>`;
+  if(none)h+=`<div style="font-size:11.5px;color:#c14242;margin-top:8px">⚠ 담당 미지정 ${none}건은 발송에서 빠집니다. 표에서 영업사원을 지정해 주세요.</div>`;
+  if(!sps.length)h+=`<div style="font-size:12px;color:var(--sub)">담당자가 지정된 송장이 없습니다.</div>`;
+  box.innerHTML=h+`</div>`;
+}
+async function shareSp(boxId,sp){
+  const c=spShareCache[boxId]; if(!c)return;
+  const t=buildSpText(sp,c.list,c.date);
+  const done=()=>{showToast();spSentSet.add(c.date+'|'+sp);try{sessionStorage.setItem('jslamp_sp_sent',JSON.stringify([...spSentSet]));}catch(e){}renderSpShare(boxId,c.list,c.date);};
+  await copyToClipboard(t);
+  if(navigator.share){
+    try{ await navigator.share({text:t}); done(); return; }
+    catch(e){ if(e.name==='AbortError'){ done(); return; } }
+  }
+  done();
 }
 
 /* ===== 원본 사진 대조 (인식에 사용한 사진 보관) ===== */
@@ -2136,6 +2192,7 @@ function renderResult(skipped){
     skipBox.style.display='block';
     skipBox.innerHTML=`<div style="background:#fff3e6;border:1px solid #f3c98c;border-radius:10px;padding:12px;margin-top:12px"><div style="font-weight:700;font-size:13px;color:#a05c1a;margin-bottom:6px">⚠️ ${lastSkipped.length}줄이 누락됐어요 — <span style="text-decoration:underline;cursor:pointer" onclick="document.getElementById('skipList').style.display=document.getElementById('skipList').style.display==='none'?'block':'none'">자세히 보기</span></div><div id="skipList" style="display:none;font-size:11.5px;max-height:200px;overflow:auto;background:white;padding:8px;border-radius:6px;border:1px solid #eadaba">${lastSkipped.map((s,i)=>`<div style="padding:4px 0;border-bottom:1px dashed #eee"><b>[${i+1}] ${esc(s.reason)}</b><br><span style="color:#666">${esc(s.line.slice(0,100))}</span></div>`).join('')}</div></div>`;
   }else skipBox.style.display='none';
+  renderSpShare('spShareBox',rows,rowsDate);
 }
 function editRow(i,f,v){
   if(f==='fee'){const n=parseInt(String(v).replace(/[^\d]/g,''),10);rows[i].fee=isNaN(n)?null:n;rows[i].feeWarn=!isReasonableFee(rows[i].fee);saveRows();return;}
